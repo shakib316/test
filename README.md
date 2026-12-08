@@ -1,31 +1,18 @@
 
 
-# 14. Merge security result only when data exists
-
-if [severity] != "" or [reason] != "" {
-
-  mutate {
-    merge => {
-      "event.idm.read_only_udm.security_result" => "security_result"
-    }
-    on_error => "security_result_merge_error"
-  }
-
-}
-
-
-
-
-
 filter {
 
-  # 1. Initialize fields
+  # ==========================================
+  # 1. INITIALIZE VARIABLES
+  # ==========================================
+
   mutate {
     replace => {
+      "source_key" => ""
       "vendor" => ""
       "product" => ""
+      "source_logtype" => ""
       "logtype" => ""
-      "source_key" => ""
       "threshold_hours" => ""
       "reason" => ""
       "monitoring_type" => ""
@@ -34,79 +21,116 @@ filter {
     }
   }
 
-  # 2. Extract vendor dynamically
-  grok {
-    match => {
-      "message" => "(?m).*vendor[^A-Za-z0-9]*(?P<vendor>[A-Za-z0-9_.-]+).*"
-    }
-    on_error => "vendor_error"
-  }
+  # ==========================================
+  # 2. EXTRACT SOURCE KEY
+  # ==========================================
 
-  # 3. Extract product dynamically
   grok {
     match => {
-      "message" => "(?m).*product[^A-Za-z0-9]*(?P<product>[^\\r\\n]+)"
+      "message" => "(?s).*?source_key[^A-Za-z0-9_]*[ \t]*(?P<source_key>[^\r\n]+)"
     }
-    on_error => "product_error"
-  }
-
-  # 4. Extract logtype dynamically
-  grok {
-    match => {
-      "message" => "(?m).*logtype[^A-Za-z0-9]*(?P<logtype>[A-Za-z0-9_.-]+).*"
-    }
-    on_error => "logtype_error"
-  }
-
-  # 5. Extract source key dynamically
-  grok {
-    match => {
-      "message" => "(?m).*source_key[^A-Za-z0-9]*(?P<source_key>[^\\r\\n]+)"
-    }
+    overwrite => ["source_key"]
     on_error => "source_key_error"
   }
 
-  # 6. Extract threshold
+  # ==========================================
+  # 3. EXTRACT VENDOR AND PRODUCT
+  # FROM SOURCE KEY
+  # ==========================================
+
   grok {
     match => {
-      "message" => "(?m).*threshold_hours[^0-9]*(?P<threshold_hours>[0-9]+).*"
+      "source_key" => "^[^A-Za-z0-9]*(?P<vendor>[^|]+)\|(?P<product>[^|]+)\|(?P<source_logtype>[^|\r\n]+)"
     }
+    overwrite => ["vendor", "product", "source_logtype"]
+    on_error => "source_split_error"
+  }
+
+  # ==========================================
+  # 4. EXTRACT LOG TYPE
+  # ==========================================
+
+  grok {
+    match => {
+      "message" => "(?s).*?logtype[^A-Za-z0-9_]*[ \t]*(?P<logtype>[A-Za-z0-9_.-]+)"
+    }
+    overwrite => ["logtype"]
+    on_error => "logtype_error"
+  }
+
+  # Use source key logtype if direct extraction fails
+  if [logtype] == "" {
+    mutate {
+      replace => {
+        "logtype" => "%{source_logtype}"
+      }
+    }
+  }
+
+  # ==========================================
+  # 5. EXTRACT THRESHOLD HOURS
+  # ==========================================
+
+  grok {
+    match => {
+      "message" => "(?s).*?threshold_hours[^0-9]*(?P<threshold_hours>[0-9]+)"
+    }
+    overwrite => ["threshold_hours"]
     on_error => "threshold_error"
   }
 
-  # 7. Extract reason
+  # ==========================================
+  # 6. EXTRACT REASON
+  # ==========================================
+
   grok {
     match => {
-      "message" => "(?m).*reason[^A-Za-z]*(?P<reason>[^\\r\\n]+)"
+      "message" => "(?s).*?reason[^A-Za-z]*(?P<reason>[^\r\n]+)"
     }
+    overwrite => ["reason"]
     on_error => "reason_error"
   }
 
-  # 8. Extract monitoring type
+  # ==========================================
+  # 7. EXTRACT MONITORING TYPE
+  # ==========================================
+
   grok {
     match => {
-      "message" => "(?m).*monitoring_type[^A-Za-z]*(?P<monitoring_type>[^\\r\\n]+)"
+      "message" => "(?s).*?monitoring_type[^A-Za-z]*(?P<monitoring_type>[^\r\n]+)"
     }
+    overwrite => ["monitoring_type"]
     on_error => "monitoring_error"
   }
 
-  # 9. Extract description
+  # ==========================================
+  # 8. EXTRACT DESCRIPTION
+  # ==========================================
+
   grok {
     match => {
-      "message" => "(?m).*description[^A-Za-z]*(?P<description>[^\\r\\n]+)"
+      "message" => "(?s).*?description[^A-Za-z]*(?P<description>[^\r\n]+)"
     }
+    overwrite => ["description"]
     on_error => "description_error"
   }
 
-  # 10. Extract severity
+  # ==========================================
+  # 9. EXTRACT SEVERITY
+  # ==========================================
+
   grok {
     match => {
-      "message" => "(?m).*severity[^A-Za-z]*(?P<severity>ERROR|WARNING|WARN|INFO|CRITICAL).*"
+      "message" => "(?s).*?severity[^A-Za-z]*(?P<severity>CRITICAL|ERROR|WARNING|WARN|INFO|INFORMATIONAL)"
     }
+    overwrite => ["severity"]
     on_error => "severity_error"
   }
 
-  # 11. Common UDM mapping
+  # ==========================================
+  # 10. COMMON UDM METADATA MAPPING
+  # ==========================================
+
   mutate {
     replace => {
       "event.idm.read_only_udm.metadata.event_type" => "GENERIC_EVENT"
@@ -146,7 +170,9 @@ filter {
     }
   }
 
-  # 12. Map dynamic additional fields
+  # ==========================================
+  # 11. ADDITIONAL FIELD - VENDOR
+  # ==========================================
 
   if [vendor] != "" {
     mutate {
@@ -155,12 +181,17 @@ filter {
         "vendor_field.value.string_value" => "%{vendor}"
       }
     }
+
     mutate {
       merge => {
         "event.idm.read_only_udm.additional.fields" => "vendor_field"
       }
     }
   }
+
+  # ==========================================
+  # 12. ADDITIONAL FIELD - PRODUCT
+  # ==========================================
 
   if [product] != "" {
     mutate {
@@ -169,12 +200,17 @@ filter {
         "product_field.value.string_value" => "%{product}"
       }
     }
+
     mutate {
       merge => {
         "event.idm.read_only_udm.additional.fields" => "product_field"
       }
     }
   }
+
+  # ==========================================
+  # 13. ADDITIONAL FIELD - LOGTYPE
+  # ==========================================
 
   if [logtype] != "" {
     mutate {
@@ -183,12 +219,17 @@ filter {
         "logtype_field.value.string_value" => "%{logtype}"
       }
     }
+
     mutate {
       merge => {
         "event.idm.read_only_udm.additional.fields" => "logtype_field"
       }
     }
   }
+
+  # ==========================================
+  # 14. ADDITIONAL FIELD - SOURCE KEY
+  # ==========================================
 
   if [source_key] != "" {
     mutate {
@@ -197,12 +238,17 @@ filter {
         "source_field.value.string_value" => "%{source_key}"
       }
     }
+
     mutate {
       merge => {
         "event.idm.read_only_udm.additional.fields" => "source_field"
       }
     }
   }
+
+  # ==========================================
+  # 15. ADDITIONAL FIELD - THRESHOLD
+  # ==========================================
 
   if [threshold_hours] != "" {
     mutate {
@@ -211,6 +257,7 @@ filter {
         "threshold_field.value.string_value" => "%{threshold_hours}"
       }
     }
+
     mutate {
       merge => {
         "event.idm.read_only_udm.additional.fields" => "threshold_field"
@@ -218,29 +265,51 @@ filter {
     }
   }
 
-  # 13. Dynamic severity mapping
-  if [severity] == "ERROR" {
+  # ==========================================
+  # 16. ADDITIONAL FIELD - MONITORING TYPE
+  # ==========================================
+
+  if [monitoring_type] != "" {
     mutate {
       replace => {
-        "security_result.severity" => "HIGH"
+        "monitoring_field.key" => "monitoring_type"
+        "monitoring_field.value.string_value" => "%{monitoring_type}"
       }
     }
-  } else if [severity] == "CRITICAL" {
+
+    mutate {
+      merge => {
+        "event.idm.read_only_udm.additional.fields" => "monitoring_field"
+      }
+    }
+  }
+
+  # ==========================================
+  # 17. MAP SECURITY SEVERITY
+  # ==========================================
+
+  if [severity] == "CRITICAL" {
     mutate {
       replace => {
-        "security_result.severity" => "CRITICAL"
+        "_security_result.severity" => "CRITICAL"
+      }
+    }
+  } else if [severity] == "ERROR" {
+    mutate {
+      replace => {
+        "_security_result.severity" => "HIGH"
       }
     }
   } else if [severity] == "WARNING" or [severity] == "WARN" {
     mutate {
       replace => {
-        "security_result.severity" => "MEDIUM"
+        "_security_result.severity" => "MEDIUM"
       }
     }
-  } else if [severity] == "INFO" {
+  } else if [severity] == "INFO" or [severity] == "INFORMATIONAL" {
     mutate {
       replace => {
-        "security_result.severity" => "INFORMATIONAL"
+        "_security_result.severity" => "INFORMATIONAL"
       }
     }
   }
@@ -248,7 +317,7 @@ filter {
   if [severity] != "" {
     mutate {
       replace => {
-        "security_result.severity_details" => "%{severity}"
+        "_security_result.severity_details" => "%{severity}"
       }
     }
   }
@@ -256,21 +325,27 @@ filter {
   if [reason] != "" {
     mutate {
       replace => {
-        "security_result.summary" => "%{reason}"
+        "_security_result.summary" => "%{reason}"
       }
     }
   }
 
-  # 14. Merge security result
-  if [security_result] != "" {
+  # ==========================================
+  # 18. MERGE SECURITY RESULT
+  # ==========================================
+
+  if [severity] != "" or [reason] != "" {
     mutate {
       merge => {
-        "event.idm.read_only_udm.security_result" => "security_result"
+        "event.idm.read_only_udm.security_result" => "_security_result"
       }
     }
   }
 
-  # 15. Generate UDM output
+  # ==========================================
+  # 19. GENERATE UDM OUTPUT
+  # ==========================================
+
   mutate {
     merge => {
       "@output" => "event"
