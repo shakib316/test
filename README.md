@@ -1,4 +1,22 @@
 
+
+# 14. Merge security result only when data exists
+
+if [severity] != "" or [reason] != "" {
+
+  mutate {
+    merge => {
+      "event.idm.read_only_udm.security_result" => "security_result"
+    }
+    on_error => "security_result_merge_error"
+  }
+
+}
+
+
+
+
+
 filter {
 
   # 1. Initialize fields
